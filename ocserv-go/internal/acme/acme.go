@@ -78,6 +78,11 @@ func loadOrCreateUser(cacheDir, email string) (*user, error) {
 			}
 		}
 	}
+	return newUser(email)
+}
+
+// newUser 生成一个新的 ACME 账号（新密钥、无注册信息）。
+func newUser(email string) (*user, error) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		return nil, err
@@ -86,8 +91,7 @@ func loadOrCreateUser(cacheDir, email string) (*user, error) {
 	if err != nil {
 		return nil, err
 	}
-	u := &user{Email: email, KeyPEM: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), key: key}
-	return u, nil
+	return &user{Email: email, KeyPEM: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), key: key}, nil
 }
 
 func (u *user) save(cacheDir string) error {
@@ -148,6 +152,65 @@ func Obtain(ctx context.Context, cfg Config, logf func(string, ...interface{})) 
 		return nil, nil, err
 	}
 
+	client, err := buildClient(cfg, u)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := client.Challenge.SetDNS01Provider(prov); err != nil {
+		return nil, nil, fmt.Errorf("设置 DNS-01 提供商失败: %w", err)
+	}
+	logf("DNS-01 提供商: %s，域名: %s", cfg.Provider, strings.Join(domains, ", "))
+
+	// 已有账号就不要再调 new-acct（LE 会报 "No embedded JWK in JWS header"），
+	// 先 QueryRegistration 验证账号可用；不可用/没有账号才注册。
+	reg, err := registerOrReuse(client, u)
+	if err != nil {
+		logf("ACME 账号不可用（%v），换一把账号密钥重新注册", err)
+		if u, err = newUser(cfg.Email); err != nil {
+			return nil, nil, fmt.Errorf("生成 ACME 账号密钥失败: %w", err)
+		}
+		if client, err = buildClient(cfg, u); err != nil {
+			return nil, nil, err
+		}
+		if prov, err = provider(cfg.Provider); err != nil {
+			return nil, nil, err
+		}
+		if err := client.Challenge.SetDNS01Provider(prov); err != nil {
+			return nil, nil, fmt.Errorf("设置 DNS-01 提供商失败: %w", err)
+		}
+		reg, err = client.Registration.Register(registration.RegisterOptions{TermsOfServiceAgreed: true})
+		if err != nil {
+			return nil, nil, fmt.Errorf("注册 ACME 账号失败: %w", err)
+		}
+	}
+	u.Registration = reg
+	_ = u.save(cfg.CacheDir)
+
+	req := certificate.ObtainRequest{Domains: domains, Bundle: true}
+	res, err := client.Certificate.Obtain(req)
+	if err != nil {
+		return nil, nil, fmt.Errorf("签发失败: %w", err)
+	}
+	_ = u.save(cfg.CacheDir)
+	logf("签发成功%s", certExpiryText(res.Certificate))
+	return res.Certificate, res.PrivateKey, nil
+}
+
+// certExpiryText 只从证书里取到期日用于日志，避免把整段 PEM 打进日志。
+func certExpiryText(certPEM []byte) string {
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		return ""
+	}
+	crt, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return ""
+	}
+	return "，到期: " + crt.NotAfter.Format("2006-01-02")
+}
+
+// buildClient 根据用户（账号密钥 + 注册信息）构造 lego 客户端。
+func buildClient(cfg Config, u *user) (*lego.Client, error) {
 	conf := lego.NewConfig(u)
 	if cfg.Staging {
 		conf.CADirURL = lego.LEDirectoryStaging
@@ -160,30 +223,22 @@ func Obtain(ctx context.Context, cfg Config, logf func(string, ...interface{})) 
 	}
 	client, err := lego.NewClient(conf)
 	if err != nil {
-		return nil, nil, fmt.Errorf("初始化 ACME 客户端失败: %w", err)
+		return nil, fmt.Errorf("初始化 ACME 客户端失败: %w", err)
 	}
+	return client, nil
+}
 
-	if err := client.Challenge.SetDNS01Provider(prov); err != nil {
-		return nil, nil, fmt.Errorf("设置 DNS-01 提供商失败: %w", err)
+// registerOrReuse 复用已注册账号；没有账号才真正注册。
+// 账号信息失效（换过 CA、密钥与注册不匹配、账号被删）时返回 error，调用方换新密钥重试。
+func registerOrReuse(client *lego.Client, u *user) (*registration.Resource, error) {
+	if u.GetRegistration() != nil {
+		if _, err := client.Registration.QueryRegistration(); err == nil {
+			return u.GetRegistration(), nil
+		} else {
+			return nil, fmt.Errorf("缓存的 ACME 账号校验失败: %w", err)
+		}
 	}
-	logf("DNS-01 提供商: %s，域名: %s", cfg.Provider, strings.Join(domains, ", "))
-
-	// 用同一把账号密钥重复注册是幂等的（会拿回同一个账号）
-	reg, err := client.Registration.Register(registration.RegisterOptions{TermsOfServiceAgreed: true})
-	if err != nil {
-		return nil, nil, fmt.Errorf("注册 ACME 账号失败: %w", err)
-	}
-	u.Registration = reg
-	_ = u.save(cfg.CacheDir)
-
-	req := certificate.ObtainRequest{Domains: domains, Bundle: true}
-	res, err := client.Certificate.Obtain(req)
-	if err != nil {
-		return nil, nil, fmt.Errorf("签发失败: %w", err)
-	}
-	_ = u.save(cfg.CacheDir)
-	logf("签发成功，证书到期: %s", res.Certificate)
-	return res.Certificate, res.PrivateKey, nil
+	return client.Registration.Register(registration.RegisterOptions{TermsOfServiceAgreed: true})
 }
 
 // requestDomains 返回本次签发的域名列表（兼容只填 Domain 的老调用）。

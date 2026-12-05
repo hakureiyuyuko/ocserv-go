@@ -438,7 +438,8 @@ ocserv-go -acme-once -acme-domain vpn.example.com -acme-dns cloudflare \
 | 腾讯云 DNSPod（API 密钥） | `tencentcloud` | `TENCENTCLOUD_SECRET_ID` + `TENCENTCLOUD_SECRET_KEY` |
 | DNSPod Token | `dnspod` | `DNSPOD_API_KEY`（`ID,Token`） |
 
-账号密钥与注册信息缓存在 `-acme-cache`，重复运行复用同一账号；`-acme-staging` 可打测试环境。
+账号密钥与注册信息缓存在 `-acme-cache`，重复运行复用同一账号（已有账号会先校验再复用，
+不会再调 new-acct）；账号失效时自动换新密钥重新注册。`-acme-staging` 可打测试环境。
 默认签发 **RSA 2048**（DTLS 需要）。
 
 **多域名**：`-acme-domain` 支持逗号分隔（如 `-acme-domain vpn.a.com,vpn.b.com`），
