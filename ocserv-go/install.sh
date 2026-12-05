@@ -26,7 +26,7 @@
 # ============================================================================
 set -eu
 
-VERSION="1.1.4"
+VERSION="1.1.5"
 SRC=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 DOMAIN="vpn.example.com"
