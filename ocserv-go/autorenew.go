@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/hakureiyuyuko/ocserv-go/internal/acme"
@@ -56,7 +57,7 @@ func checkAndRenew(ctx context.Context, statePath string, store *certStore, logf
 		logf("证书剩余 %d 天，暂不续期（阈值 %d 天）", days, renewThresholdDays)
 		return
 	}
-	logf("证书剩余 %d 天，开始自动续期: 域名=%s 服务商=%s", days, st.Domain, st.Provider)
+	logf("证书剩余 %d 天，开始自动续期: 域名=%s 服务商=%s", days, strings.Join(stateDomains(st), ", "), st.Provider)
 	if err := acme.LoadEnvFile(st.EnvFile); err != nil {
 		logf("! 读取凭据文件 %s 失败，无法续期: %v", st.EnvFile, err)
 		return
@@ -65,6 +66,7 @@ func checkAndRenew(ctx context.Context, statePath string, store *certStore, logf
 	defer cancel()
 	certPEM, keyPEM, err := acme.Obtain(rctx, acme.Config{
 		Domain:   st.Domain,
+		Domains:  st.Domains,
 		Email:    st.Email,
 		Provider: st.Provider,
 		CacheDir: st.CacheDir,
@@ -99,4 +101,18 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// stateDomains 返回续期配置里的域名列表（兼容只有 Domain 的旧文件）。
+func stateDomains(st *acme.State) []string {
+	if st == nil {
+		return nil
+	}
+	if len(st.Domains) > 0 {
+		return st.Domains
+	}
+	if st.Domain != "" {
+		return []string{st.Domain}
+	}
+	return nil
 }

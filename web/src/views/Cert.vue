@@ -4,7 +4,7 @@ import { api } from '../api'
 
 const say = inject('toast')
 const info = ref(null)
-const domain = ref('')
+const domainText = ref('')
 const mode = ref('selfsigned')
 const upload = ref({ cert: '', key: '' })
 const providers = ref([])
@@ -17,7 +17,8 @@ async function load() {
   try {
     info.value = await api.cert()
     const c = await api.config()
-    domain.value = c.domain || ''
+    const list = (c.domains && c.domains.length) ? c.domains : (c.domain ? [c.domain] : [])
+    domainText.value = list.join(', ')
     const pv = await api.certProviders()
     providers.value = pv.providers || []
     envFile.value = pv.envFile || ''
@@ -42,21 +43,28 @@ function syncCreds() {
   acmeForm.value.creds = creds
 }
 
+// 把 "a.com, b.com  c.com" 拆成数组
+function domainList() {
+  return domainText.value.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean)
+}
+
 async function run() {
+  const domains = domainList()
+  if (!domains.length) return say('请至少填一个域名', 'warn')
   busy.value = true
   try {
     if (mode.value === 'selfsigned') {
-      await api.selfSigned(domain.value)
+      await api.selfSigned(domains)
       say('已生成自签证书')
     } else if (mode.value === 'upload') {
-      await api.uploadCert(domain.value, upload.value.cert, upload.value.key)
+      await api.uploadCert(domains, upload.value.cert, upload.value.key)
       say('已保存上传的证书')
     } else {
       say('正在申请，可能需要 1~2 分钟…', 'warn')
       const missing = (curProvider.value?.fields || []).filter((f) => !String(acmeForm.value.creds[f.k] || '').trim())
       if (missing.length) return say('请填写：' + missing.map((f) => f.label).join('、'), 'warn')
       await api.acme({
-        domain: domain.value,
+        domains,
         email: acmeForm.value.email,
         provider: acmeForm.value.provider,
         staging: acmeForm.value.staging,
@@ -100,9 +108,13 @@ onMounted(load)
 
   <div class="card">
     <h2>更换证书</h2>
-    <div class="row" style="margin-bottom:12px">
-      <label class="muted">域名</label>
-      <input v-model="domain" placeholder="vpn.example.com" style="width:280px" />
+    <div class="row" style="margin-bottom:6px">
+      <label class="muted">域名（可多个）</label>
+      <input v-model="domainText" placeholder="vpn.example.com, vpn2.example.com" style="width:420px" />
+    </div>
+    <div class="muted" style="margin:0 0 12px 110px;font-size:12px">
+      多个域名用逗号/空格分隔，会写进同一张证书的 SAN（第一个作为主域名/CN，证书文件沿用现有路径）；
+      Let's Encrypt 模式要求每个域名都能完成 DNS-01 验证
     </div>
     <div class="row" style="margin-bottom:12px">
       <label><input type="radio" value="selfsigned" v-model="mode" /> 自签（仅测试）</label>
@@ -143,7 +155,7 @@ onMounted(load)
     </div>
 
     <div class="row" style="margin-top:12px">
-      <button class="primary" :disabled="busy || !domain" @click="run">{{ busy ? '处理中…' : '应用证书' }}</button>
+      <button class="primary" :disabled="busy || !domainText" @click="run">{{ busy ? '处理中…' : '应用证书' }}</button>
     </div>
   </div>
 </template>

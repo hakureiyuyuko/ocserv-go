@@ -42,7 +42,8 @@ func Supported() []string { return []string{"cloudflare", "alidns", "tencentclou
 
 // Config 是一次签发所需参数。
 type Config struct {
-	Domain   string
+	Domain   string   // 主域名（兼容旧调用）
+	Domains  []string // 证书要覆盖的全部域名；为空时用 Domain
 	Email    string
 	Provider string
 	CacheDir string
@@ -131,7 +132,8 @@ func Obtain(ctx context.Context, cfg Config, logf func(string, ...interface{})) 
 	if logf == nil {
 		logf = func(string, ...interface{}) {}
 	}
-	if cfg.Domain == "" {
+	domains := requestDomains(cfg)
+	if len(domains) == 0 {
 		return nil, nil, fmt.Errorf("缺少域名")
 	}
 	prov, err := provider(cfg.Provider)
@@ -164,7 +166,7 @@ func Obtain(ctx context.Context, cfg Config, logf func(string, ...interface{})) 
 	if err := client.Challenge.SetDNS01Provider(prov); err != nil {
 		return nil, nil, fmt.Errorf("设置 DNS-01 提供商失败: %w", err)
 	}
-	logf("DNS-01 提供商: %s，域名: %s", cfg.Provider, cfg.Domain)
+	logf("DNS-01 提供商: %s，域名: %s", cfg.Provider, strings.Join(domains, ", "))
 
 	// 用同一把账号密钥重复注册是幂等的（会拿回同一个账号）
 	reg, err := client.Registration.Register(registration.RegisterOptions{TermsOfServiceAgreed: true})
@@ -174,7 +176,7 @@ func Obtain(ctx context.Context, cfg Config, logf func(string, ...interface{})) 
 	u.Registration = reg
 	_ = u.save(cfg.CacheDir)
 
-	req := certificate.ObtainRequest{Domains: []string{cfg.Domain}, Bundle: true}
+	req := certificate.ObtainRequest{Domains: domains, Bundle: true}
 	res, err := client.Certificate.Obtain(req)
 	if err != nil {
 		return nil, nil, fmt.Errorf("签发失败: %w", err)
@@ -184,6 +186,21 @@ func Obtain(ctx context.Context, cfg Config, logf func(string, ...interface{})) 
 	return res.Certificate, res.PrivateKey, nil
 }
 
+// requestDomains 返回本次签发的域名列表（兼容只填 Domain 的老调用）。
+func requestDomains(cfg Config) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, d := range append([]string{cfg.Domain}, cfg.Domains...) {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if d == "" || seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	return out
+}
+
 // NewTestKey 生成一个 ECDSA 账号密钥（仅测试用）。
 func NewTestKey() (crypto.PrivateKey, error) {
 	return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -191,16 +208,18 @@ func NewTestKey() (crypto.PrivateKey, error) {
 
 // State 是「自动续期」需要的持久化参数（面板签发成功后写入，守护进程按它续期）。
 type State struct {
-	Domain   string `json:"domain"`
-	Provider string `json:"provider"`
-	Email    string `json:"email,omitempty"`
-	Staging  bool   `json:"staging,omitempty"`
-	EnvFile  string `json:"envFile,omitempty"`
-	CacheDir string `json:"cacheDir,omitempty"`
+	Domain   string   `json:"domain"`
+	Domains  []string `json:"domains,omitempty"` // 多域名证书覆盖的全部域名
+	Provider string   `json:"provider"`
+	Email    string   `json:"email,omitempty"`
+	Staging  bool     `json:"staging,omitempty"`
+	EnvFile  string   `json:"envFile,omitempty"`
+	CacheDir string   `json:"cacheDir,omitempty"`
 }
 
 // SaveState 把续期参数写到 path（0600）。
 func SaveState(path string, st State) error {
+	st.normalize()
 	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
@@ -234,7 +253,21 @@ func LoadState(path string) (*State, error) {
 	if st.CacheDir == "" {
 		st.CacheDir = "/etc/ocserv-go/acme"
 	}
+	st.normalize()
 	return &st, nil
+}
+
+// normalize 保证 Domain 与 Domains 一致：Domains 为空时用 Domain 填充，反之取第一个。
+func (st *State) normalize() {
+	if len(st.Domains) == 0 {
+		if st.Domain != "" {
+			st.Domains = []string{st.Domain}
+		}
+		return
+	}
+	if st.Domain == "" {
+		st.Domain = st.Domains[0]
+	}
 }
 
 // LoadEnvFile 把 KEY=VALUE 文件注入环境变量（供 lego 服务商读取）。

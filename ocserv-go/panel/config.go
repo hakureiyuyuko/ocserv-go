@@ -42,6 +42,7 @@ type Config struct {
 	CertFile      string                `json:"certFile"`
 	KeyFile       string                `json:"keyFile"`
 	Domain        string                `json:"domain"`
+	Domains       []string              `json:"domains,omitempty"` // 证书覆盖的全部域名（第一个是主域名）
 	VPNPort       int                   `json:"vpnPort"`
 	VPNNet        string                `json:"vpnNet"`
 	VPNMTU        int                   `json:"vpnMtu"`
@@ -172,6 +173,16 @@ func splitCSV(s string) []string {
 
 func (c *Config) normalize() {
 	d := DefaultConfig()
+	// 多域名：主域名 + 附加域名去重合并；全部非法就清空，避免拼出奇怪路径
+	if ds := NormalizeDomains(c.Domain, c.Domains); len(ds) > 0 {
+		c.Domains = ds
+		c.Domain = ds[0]
+	} else {
+		c.Domains = nil
+		if !ValidDomain(c.Domain) {
+			c.Domain = ""
+		}
+	}
 	if c.Title == "" {
 		c.Title = d.Title
 	}
@@ -324,6 +335,26 @@ func ValidDomain(d string) bool {
 		}
 	}
 	return true
+}
+
+// NormalizeDomains 合并主域名与附加域名：去空、去重、校验，主域名排第一。
+// 返回空切片表示没有可用域名（调用方应拒绝）。
+func NormalizeDomains(primary string, extra []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(d string) {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if d == "" || seen[d] || !ValidDomain(d) {
+			return
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	add(primary)
+	for _, d := range extra {
+		add(d)
+	}
+	return out
 }
 
 // within 判断 p 是否真的在 dir 里面（挡住 .. 和前缀相似的兄弟目录）。

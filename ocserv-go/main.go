@@ -371,6 +371,23 @@ func usage() {
 	flag.PrintDefaults()
 }
 
+// splitDomains 把 "a.com,b.com c.com" 拆成去重的小写域名列表。
+func splitDomains(s string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool {
+		return r == ',' || r == '，' || r == ' ' || r == '\t' || r == '\n'
+	}) {
+		d := strings.ToLower(strings.TrimSpace(f))
+		if d == "" || seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	return out
+}
+
 func splitCSV(s string) []string {
 	var out []string
 	for _, x := range strings.Split(s, ",") {
@@ -1544,18 +1561,25 @@ func runACMEOnce() int {
 			log.Printf("! 读取凭据文件 %s 失败: %v（若凭据已在环境变量里可忽略）", *acmeEnv, err)
 		}
 	}
+	// -acme-domain 支持逗号分隔的多个域名（写进同一张证书的 SAN）
+	domains := splitDomains(*acmeDomain)
+	if len(domains) == 0 {
+		log.Printf("X -acme-domain 为空")
+		return 2
+	}
 	certOut := *certFile
 	keyOut := *keyFile
 	if certOut == "" {
-		certOut = "/etc/ssl/securev/" + *acmeDomain + "/fullchain.pem"
+		certOut = "/etc/ssl/securev/" + domains[0] + "/fullchain.pem"
 	}
 	if keyOut == "" {
-		keyOut = "/etc/ssl/securev/" + *acmeDomain + "/privkey.pem"
+		keyOut = "/etc/ssl/securev/" + domains[0] + "/privkey.pem"
 	}
 
-	log.Printf("内置 ACME（DNS-01）: 域名=%s 提供商=%s 缓存=%s staging=%v", *acmeDomain, *acmeDNS, *acmeCache, *acmeStage)
+	log.Printf("内置 ACME（DNS-01）: 域名=%s 提供商=%s 缓存=%s staging=%v", strings.Join(domains, ", "), *acmeDNS, *acmeCache, *acmeStage)
 	certPEM, keyPEM, err := acme.Obtain(context.Background(), acme.Config{
-		Domain:   *acmeDomain,
+		Domain:   domains[0],
+		Domains:  domains,
 		Email:    *acmeEmail,
 		Provider: *acmeDNS,
 		CacheDir: *acmeCache,

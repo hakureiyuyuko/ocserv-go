@@ -61,8 +61,8 @@ export const api = {
 
   cert: () => req('GET', '/api/cert'),
   certProviders: () => req('GET', '/api/cert/providers'),
-  selfSigned: (domain) => req('POST', '/api/cert', { action: 'selfsigned', domain }),
-  uploadCert: (domain, cert, key) => req('POST', '/api/cert', { action: 'upload', domain, cert, key }),
+  selfSigned: (domains) => req('POST', '/api/cert', { action: 'selfsigned', domains }),
+  uploadCert: (domains, cert, key) => req('POST', '/api/cert', { action: 'upload', domains, cert, key }),
   acme: (payload) => req('POST', '/api/cert', { action: 'acme', ...payload }),
 
   config: () => req('GET', '/api/config'),

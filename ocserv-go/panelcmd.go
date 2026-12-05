@@ -143,16 +143,17 @@ func randomPassword(n int) string {
 // 容器首次启动没有证书时由入口脚本调用（不必依赖 openssl）。
 func runSelfSigned() int {
 	fs := flag.NewFlagSet("self-signed", flag.ExitOnError)
-	domain := fs.String("domain", "ocserv-go.local", "证书域名（CN / SAN）")
+	domain := fs.String("domain", "ocserv-go.local", "证书域名（CN / SAN；多个用逗号分隔）")
 	cert := fs.String("cert", "", "证书输出路径（默认 /etc/ssl/securev/<domain>/fullchain.pem）")
 	key := fs.String("key", "", "私钥输出路径（默认同目录 privkey.pem）")
 	_ = fs.Parse(os.Args[2:])
 
-	if *domain == "" {
+	domains := splitDomains(*domain)
+	if len(domains) == 0 {
 		fmt.Fprintln(os.Stderr, "域名不能为空")
 		return 1
 	}
-	dir := filepath.Join("/etc/ssl/securev", *domain)
+	dir := filepath.Join("/etc/ssl/securev", domains[0])
 	cf, kf := *cert, *key
 	if cf == "" {
 		cf = filepath.Join(dir, "fullchain.pem")
@@ -160,10 +161,11 @@ func runSelfSigned() int {
 	if kf == "" {
 		kf = filepath.Join(dir, "privkey.pem")
 	}
-	if err := panel.SelfSigned(*domain, cf, kf); err != nil {
+	if err := panel.SelfSignedDomains(domains, cf, kf); err != nil {
 		fmt.Fprintf(os.Stderr, "生成自签证书失败: %v\n", err)
 		return 1
 	}
-	fmt.Printf("已生成自签证书: %s（CN=%s，有效期 365 天，客户端会提示不受信任）\n", cf, *domain)
+	fmt.Printf("已生成自签证书: %s（CN=%s，SAN=%s，有效期 365 天，客户端会提示不受信任）\n",
+		cf, domains[0], strings.Join(domains, ", "))
 	return 0
 }

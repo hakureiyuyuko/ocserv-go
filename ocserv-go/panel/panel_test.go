@@ -3,7 +3,9 @@ package panel
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"strings"
@@ -392,5 +394,43 @@ func TestTailLines(t *testing.T) {
 	}
 	if _, err := tailLines(filepath.Join(t.TempDir(), "nope"), 5); err == nil {
 		t.Fatal("文件不存在应报错")
+	}
+}
+
+func TestNormalizeDomains(t *testing.T) {
+	got := NormalizeDomains("A.com", []string{"b.com", "a.com", " ", "../x", "B.com "})
+	want := []string{"a.com", "b.com"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("多域名合并结果不对: %#v", got)
+	}
+	if NormalizeDomains("", nil) != nil {
+		t.Fatal("没有域名时应返回 nil")
+	}
+}
+
+func TestSelfSignedDomainsSAN(t *testing.T) {
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "fullchain.pem")
+	keyPath := filepath.Join(dir, "privkey.pem")
+	if err := SelfSignedDomains([]string{"a.test", "b.test", "A.test"}, certPath, keyPath); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(b)
+	if block == nil {
+		t.Fatal("证书不是 PEM")
+	}
+	crt, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if crt.Subject.CommonName != "a.test" {
+		t.Fatalf("CN 应该是第一个域名: %q", crt.Subject.CommonName)
+	}
+	if len(crt.DNSNames) != 2 || crt.DNSNames[0] != "a.test" || crt.DNSNames[1] != "b.test" {
+		t.Fatalf("SAN 不对: %v", crt.DNSNames)
 	}
 }

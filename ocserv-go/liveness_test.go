@@ -246,3 +246,19 @@ func TestDPDKeepaliveKeepsTunnel(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitDomains(t *testing.T) {
+	got := splitDomains("A.com, b.com  a.com\nc.com，d.com")
+	want := []string{"a.com", "b.com", "c.com", "d.com"}
+	if len(got) != len(want) {
+		t.Fatalf("拆域名结果不对: %#v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("拆域名结果不对: %#v", got)
+		}
+	}
+	if splitDomains("  ,  ") != nil {
+		t.Fatal("空输入应返回 nil")
+	}
+}

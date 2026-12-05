@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -366,6 +367,7 @@ func (p *Panel) handleCertPost(w http.ResponseWriter, r *http.Request, _ string)
 	var in struct {
 		Action   string            `json:"action"` // selfsigned | upload | acme
 		Domain   string            `json:"domain"`
+		Domains  []string          `json:"domains"` // 多域名（第一个作为主域名）
 		Cert     string            `json:"cert"`
 		Key      string            `json:"key"`
 		Email    string            `json:"email"`
@@ -377,21 +379,32 @@ func (p *Panel) handleCertPost(w http.ResponseWriter, r *http.Request, _ string)
 		fail(w, http.StatusBadRequest, "请求体不是合法 JSON")
 		return
 	}
-	domain := strings.TrimSpace(in.Domain)
-	if domain == "" {
-		domain = p.cfg.Domain
+	primary := strings.TrimSpace(in.Domain)
+	if primary == "" && len(in.Domains) > 0 {
+		primary = in.Domains[0] // 用户填的列表里第一个就是主域名（决定证书目录）
 	}
-	if domain == "" {
-		fail(w, http.StatusBadRequest, "请先填写域名")
+	if primary == "" {
+		primary = p.cfg.Domain
+	}
+	// 多域名：主域名 + 附加域名一起校验、去重（第一个是主域名）
+	domains := NormalizeDomains(primary, in.Domains)
+	if len(domains) == 0 {
+		if primary == "" {
+			fail(w, http.StatusBadRequest, "请先填写域名")
+		} else {
+			fail(w, http.StatusBadRequest, "域名不合法（只允许字母数字、点、横线、下划线）")
+		}
 		return
 	}
-	if !ValidDomain(domain) {
-		fail(w, http.StatusBadRequest, "域名不合法（只允许字母数字、点、横线、下划线）")
-		return
+	domain := domains[0]
+	// 证书文件位置：已有路径优先。多域名更新只改证书内容（SAN），
+	// 路径不变，systemd/OpenRC 单元里的 -cert 不用改，VPN 热加载即可生效。
+	certFile, keyFile := p.cfg.CertFile, p.cfg.KeyFile
+	if certFile == "" || keyFile == "" || !within(certRoot, certFile) || !within(certRoot, keyFile) {
+		certFile = filepath.Join(certDir(domain), "fullchain.pem")
+		keyFile = filepath.Join(certDir(domain), "privkey.pem")
 	}
-	certDir := certDir(domain)
-	certFile := certDir + "/fullchain.pem"
-	keyFile := certDir + "/privkey.pem"
+	certDir := filepath.Dir(certFile)
 	if !within(certRoot, certDir) || !within(certRoot, certFile) || !within(certRoot, keyFile) {
 		fail(w, http.StatusBadRequest, "证书路径不合法")
 		return
@@ -403,7 +416,7 @@ func (p *Panel) handleCertPost(w http.ResponseWriter, r *http.Request, _ string)
 			fail(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		if err := SelfSigned(domain, certFile, keyFile); err != nil {
+		if err := SelfSignedDomains(domains, certFile, keyFile); err != nil {
 			fail(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -458,7 +471,7 @@ func (p *Panel) handleCertPost(w http.ResponseWriter, r *http.Request, _ string)
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
 		certPEM, keyPEM, err := obtainWithCreds(ctx, p.cfg.AcmeEnv, acme.Config{
-			Domain: domain, Email: in.Email, Provider: in.Provider,
+			Domain: domain, Domains: domains, Email: in.Email, Provider: in.Provider,
 			CacheDir: "/etc/ocserv-go/acme", Staging: in.Staging, KeyType: "rsa2048",
 		}, in.Creds)
 		if err != nil {
@@ -481,27 +494,44 @@ func (p *Panel) handleCertPost(w http.ResponseWriter, r *http.Request, _ string)
 	// ACME 签发成功：把续期参数交给守护进程（它按这个文件自动续期）
 	if in.Action == "acme" {
 		_ = acme.SaveState(p.cfg.AcmeState, acme.State{
-			Domain: domain, Provider: in.Provider, Email: in.Email,
+			Domain: domain, Domains: domains, Provider: in.Provider, Email: in.Email,
 			Staging: in.Staging, EnvFile: p.cfg.AcmeEnv, CacheDir: "/etc/ocserv-go/acme",
 		})
 	}
 
+	prevCert, prevKey := p.cfg.CertFile, p.cfg.KeyFile
 	p.cfg.Domain = domain
+	p.cfg.Domains = domains
 	p.cfg.CertFile = certFile
 	p.cfg.KeyFile = keyFile
 	if err := p.cfg.Save(); err != nil {
 		fail(w, http.StatusInternalServerError, "保存配置失败: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cert": certInfoOf(certFile)})
+
+	// 证书文件路径变了：systemd/OpenRC 单元里的 -cert 是写死的，需要重写并重启；
+	// 路径不变（只是增加/更换 SAN）时不动服务，VPN 会热加载新证书。
+	restarted := false
+	if (prevCert != "" && prevCert != certFile) || (prevKey != "" && prevKey != keyFile) {
+		if p.sup != nil {
+			if err := p.sup.Restart(); err == nil {
+				restarted = true
+			}
+		} else if err := p.WriteService(); err == nil {
+			if err := p.ServiceAction("restart"); err == nil {
+				restarted = true
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cert": certInfoOf(certFile), "restarted": restarted})
 }
 
 // ---- 配置（VPN 参数）----
 
 func (p *Panel) handleConfigGet(w http.ResponseWriter, _ *http.Request, _ string) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"domain": p.cfg.Domain, "vpnPort": p.cfg.VPNPort, "vpnNet": p.cfg.VPNNet,
-		"vpnMtu": p.cfg.VPNMTU, "vpnDns": p.cfg.VPNDNS,
+		"domain": p.cfg.Domain, "domains": p.cfg.Domains, "vpnPort": p.cfg.VPNPort,
+		"vpnNet": p.cfg.VPNNet, "vpnMtu": p.cfg.VPNMTU, "vpnDns": p.cfg.VPNDNS,
 		// 托管模式没有服务脚本（参数直接交给子进程），OpenRC/systemd 展示对应文本
 		"unit": p.ServiceScript(), "mode": p.ModeName(),
 	})
@@ -608,8 +638,31 @@ func (p *Panel) handlePanelPassword(w http.ResponseWriter, r *http.Request, user
 
 // ---- 自签证书 ----
 
-// SelfSigned 生成自签 RSA 证书（Cisco DTLS 要求 RSA）并写盘。
+// SelfSigned 生成单域名自签证书（兼容旧调用）。
 func SelfSigned(domain, certFile, keyFile string) error {
+	return SelfSignedDomains([]string{domain}, certFile, keyFile)
+}
+
+// SelfSignedDomains 生成覆盖多个域名（SAN）的自签 RSA 证书并写盘。
+// Cisco 风格 DTLS 要求 RSA；第一个域名作为 CN。
+func SelfSignedDomains(domains []string, certFile, keyFile string) error {
+	domain := ""
+	seen := map[string]bool{}
+	var dns []string
+	for _, d := range domains {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if d == "" || seen[d] {
+			continue
+		}
+		seen[d] = true
+		if domain == "" {
+			domain = d
+		}
+		dns = append(dns, d)
+	}
+	if domain == "" {
+		return fmt.Errorf("缺少域名")
+	}
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		return err
@@ -622,7 +675,7 @@ func SelfSigned(domain, certFile, keyFile string) error {
 		NotAfter:     time.Now().Add(365 * 24 * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames:     []string{domain},
+		DNSNames:     dns,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
