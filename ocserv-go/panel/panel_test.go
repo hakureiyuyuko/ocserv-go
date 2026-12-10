@@ -223,7 +223,7 @@ func TestVPNArgsMatchesUnit(t *testing.T) {
 	for _, want := range []string{
 		"-addr :443", "-users /etc/ocserv/ocpasswd", "-net 10.66.66.0/24",
 		"-ip 10.66.66.1", "-domain vpn.example.com", "-assets /etc/ocserv-go/assets",
-		"-conn-log /etc/ocserv-go/connections.jsonl", "-online-file /etc/ocserv-go/online.json",
+		"-conn-log /etc/ocserv-go/connections.jsonl", "-online-file /run/ocserv-go/online.json",
 	} {
 		if !strings.Contains(args, want) {
 			t.Fatalf("VPNArgs 缺少 %q: %s", want, args)
@@ -482,5 +482,33 @@ func TestIsStaleOnline(t *testing.T) {
 	}
 	if !isStaleOnline("not-a-time", now, 15*time.Second) {
 		t.Fatal("时间格式错误应判过期")
+	}
+}
+
+func TestOnlineFileMigration(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "panel.json")
+	body := `{"listen":":19999","onlineFile":"/etc/ocserv-go/online.json"}`
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.OnlineFile != "/run/ocserv-go/online.json" {
+		t.Fatalf("旧路径应迁移到 /run: %q", c.OnlineFile)
+	}
+	// 自定义路径保持不变
+	body = `{"listen":":19999","onlineFile":"/dev/shm/ocserv-go/online.json"}`
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err = LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.OnlineFile != "/dev/shm/ocserv-go/online.json" {
+		t.Fatalf("自定义路径不应被覆盖: %q", c.OnlineFile)
 	}
 }

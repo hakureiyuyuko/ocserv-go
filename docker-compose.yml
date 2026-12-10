@@ -34,6 +34,9 @@ services:
       # 首次启动想指定密码就用下面两个（不给则随机生成并打印）
       # VPN_PASSWORD: change-me-please
       # PANEL_PASSWORD: change-me-please
+    # 在线用户快照放内存（容器 /run 默认不是 tmpfs）
+    tmpfs:
+      - /run/ocserv-go:mode=700
     security_opt:
       - no-new-privileges:true
     # 可选加固：gVisor 用户态栈不需要任何 capability。

@@ -212,7 +212,7 @@ PID 1  ocserv-go panel -supervise     # 内置面板 + 托管 VPN 子进程
 
 | 容器路径 | 内容 |
 |---|---|
-| `/etc/ocserv-go` | 面板配置 `panel.json`、连接日志、**在线用户快照 `online.json`**、ACME 状态与凭据、登录页素材 |
+| `/etc/ocserv-go` | 面板配置 `panel.json`、连接日志、ACME 状态与凭据、登录页素材 |
 | `/etc/ocserv` | 用户库 `ocpasswd` |
 | `/etc/ssl/securev` | 证书（按域名分目录） |
 
@@ -281,7 +281,7 @@ docker exec ocserv-go ocserv-go hash '新密码'   # 打印 bcrypt 哈希
 | `-dtls` | true | 启用 DTLS 数据面 |
 | `-dtls-port` | 同 `-addr` | DTLS 端口 |
 | `-conn-log` | `/etc/ocserv-go/connections.jsonl` | 连接日志（JSONL，只记连接成功；空=关闭） |
-| `-online-file` | `/etc/ocserv-go/online.json` | 在线用户快照（面板「在线用户」页读它；空=不写） |
+| `-online-file` | `/run/ocserv-go/online.json` | 在线用户快照（默认写 tmpfs，不占闪存；空=不写） |
 | `-assets` | `/etc/ocserv-go/assets` | 用户上传的 Cisco 登录页资源目录（图片/CSS/logon.html） |
 | `-icmp-echo` | true | 客户端 ping 由服务端本地应答（echo reply，延迟 = 客户端到网关 RTT）；`false` 则不代答 |
 | `-http` | false | 明文 HTTP 预览模式（仅看页面） |
@@ -536,7 +536,7 @@ sudo ocserv-go panel -config /etc/ocserv-go/panel.json     # 默认 :19999
   "vpnNet": "10.66.66.0/24",
   "vpnMtu": 1400,
   "vpnDns": ["1.1.1.1"],
-  "onlineFile": "/etc/ocserv-go/online.json"
+  "onlineFile": "/run/ocserv-go/online.json"
 }
 ```
 
@@ -604,7 +604,8 @@ tar czf cisco-assets.tar.gz +CSCOE+ +CSCOU+
 ### 在线用户（当前会话）
 
 VPN 进程维护在线会话（用户名、对端 IP、VPN IP、开始时间、RX/TX 字节数、客户端类型、是否走 DTLS），
-每 **2 秒**把快照原子写到 `-online-file`（默认 `/etc/ocserv-go/online.json`，0600）；
+每 **2 秒**把快照原子写到 `-online-file`（默认 `/run/ocserv-go/online.json`，0600）——systemd 和
+OpenRC 的 `/run` 都是 **tmpfs**，2 秒一次的心跳不会产生任何闪存擦写，重启自动清空（反正也没有会话可保留）；
 面板读这个文件（`GET /api/online`）并补 IP 归属地，所以**不需要 VPN 和面板在同一个进程**，
 systemd 本机部署与容器（同一个 `/etc/ocserv-go` 卷）都能用。
 
@@ -614,6 +615,12 @@ systemd 本机部署与容器（同一个 `/etc/ocserv-go` 卷）都能用。
   `openconnect 9.12`），末尾的 UDP/TCP 标记表示数据面是否已建立 DTLS
 - **IP 归属地** 走 ip.sb（私有/环回地址不查询），24 小时缓存；查询失败只显示「—」不影响页面
 - 快照超过 **15 秒**没更新（VPN 停了/崩了）会显示「快照已过期」，不把旧会话当在线
+- **容器**：容器的 `/run` 默认不是 tmpfs，`docker-compose.yml` 已加 `tmpfs: - /run/ocserv-go:mode=700`；
+  不用 compose 可以 `--tmpfs /run/ocserv-go:mode=700`，或把 `onlineFile` 指向 `/dev/shm/ocserv-go/online.json`
+- **不要直接写 `/tmp/online.json`**：`/tmp` 是全局可写目录，root 写固定文件名有符号链接/占位攻击风险；
+  真要用 `/tmp` 也放在 0700 的子目录（如 `/tmp/ocserv-go/online.json`）
+- **升级兼容**：旧 `panel.json` 里如果已经存了 `/etc/ocserv-go/online.json`，加载时会自动迁到
+  `/run/ocserv-go/online.json`（自定义路径如 `/dev/shm/...` 不会被改）
 
 ### 前端开发
 

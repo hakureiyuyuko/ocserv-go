@@ -70,7 +70,7 @@ var (
 	showVer     = flag.Bool("version", false, "显示版本后退出")
 	assetsDir   = flag.String("assets", "/etc/ocserv-go/assets", "用户上传的 Cisco 登录页资源目录（图片/CSS/logon.html）")
 	connLogPath = flag.String("conn-log", "/etc/ocserv-go/connections.jsonl", "连接日志（JSONL，只记成功连接；空=不记录）")
-	onlineFile  = flag.String("online-file", "/etc/ocserv-go/online.json", "在线用户快照文件（面板「在线用户」页读它；空=不写）")
+	onlineFile  = flag.String("online-file", "/run/ocserv-go/online.json", "在线用户快照文件（默认写 tmpfs；面板「在线用户」页读它；空=不写）")
 
 	acmeAuto   = flag.Bool("acme-auto", true, "按 -acme-state 自动续期证书（面板签发时写入该文件）")
 	acmeState  = flag.String("acme-state", "/etc/ocserv-go/acme.json", "自动续期配置（域名/服务商/邮箱/凭据路径）")

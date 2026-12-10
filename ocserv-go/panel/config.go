@@ -66,7 +66,7 @@ func DefaultConfig() *Config {
 		AcmeEnv:    "/etc/ocserv-go/acme.env",
 		AcmeState:  "/etc/ocserv-go/acme.json",
 		ConnLog:    "/etc/ocserv-go/connections.jsonl",
-		OnlineFile: "/etc/ocserv-go/online.json",
+		OnlineFile: "/run/ocserv-go/online.json",
 		VPNPort:    443,
 		VPNNet:     "10.66.66.0/24",
 		VPNMTU:     1400,
@@ -212,7 +212,9 @@ func (c *Config) normalize() {
 	if c.ConnLog == "" {
 		c.ConnLog = d.ConnLog
 	}
-	if c.OnlineFile == "" {
+	// 1.1.6 之前默认写 /etc/ocserv-go/online.json；升级后统一迁到 /run（tmpfs），
+	// 否则 VPN（新默认 /run）和面板（旧配置 /etc）会读到不同的文件。
+	if c.OnlineFile == "" || c.OnlineFile == legacyOnlineFile {
 		c.OnlineFile = d.OnlineFile
 	}
 	if c.VPNPort == 0 {
@@ -242,6 +244,9 @@ func (c *Config) normalize() {
 }
 
 // certDir 是套件约定的证书目录。
+// legacyOnlineFile 是旧版本的在线快照默认路径（升级时自动迁移到 /run）。
+const legacyOnlineFile = "/etc/ocserv-go/online.json"
+
 // certRoot 是证书根目录；域名校验通过后才会拼进来。
 const certRoot = "/etc/ssl/securev"
 

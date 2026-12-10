@@ -40,7 +40,8 @@ FROM alpine:3.24
 # ca-certificates：内置 ACME / 连接日志查 IP 归属地都要验证 TLS 证书
 # tzdata：日志时间按 TZ 显示
 RUN apk add --no-cache ca-certificates tzdata \
- && mkdir -p /etc/ocserv-go/assets /etc/ocserv /etc/ssl/securev
+ && mkdir -p /etc/ocserv-go/assets /etc/ocserv /etc/ssl/securev \
+ && mkdir -p /run/ocserv-go && chmod 700 /run/ocserv-go
 
 COPY --from=build /out/ocserv-go /usr/local/bin/ocserv-go
 COPY docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
