@@ -212,7 +212,7 @@ PID 1  ocserv-go panel -supervise     # 内置面板 + 托管 VPN 子进程
 
 | 容器路径 | 内容 |
 |---|---|
-| `/etc/ocserv-go` | 面板配置 `panel.json`、连接日志、ACME 状态与凭据、登录页素材 |
+| `/etc/ocserv-go` | 面板配置 `panel.json`、连接日志、**在线用户快照 `online.json`**、ACME 状态与凭据、登录页素材 |
 | `/etc/ocserv` | 用户库 `ocpasswd` |
 | `/etc/ssl/securev` | 证书（按域名分目录） |
 
@@ -281,6 +281,7 @@ docker exec ocserv-go ocserv-go hash '新密码'   # 打印 bcrypt 哈希
 | `-dtls` | true | 启用 DTLS 数据面 |
 | `-dtls-port` | 同 `-addr` | DTLS 端口 |
 | `-conn-log` | `/etc/ocserv-go/connections.jsonl` | 连接日志（JSONL，只记连接成功；空=关闭） |
+| `-online-file` | `/etc/ocserv-go/online.json` | 在线用户快照（面板「在线用户」页读它；空=不写） |
 | `-assets` | `/etc/ocserv-go/assets` | 用户上传的 Cisco 登录页资源目录（图片/CSS/logon.html） |
 | `-icmp-echo` | true | 客户端 ping 由服务端本地应答（echo reply，延迟 = 客户端到网关 RTT）；`false` 则不代答 |
 | `-http` | false | 明文 HTTP 预览模式（仅看页面） |
@@ -514,6 +515,8 @@ sudo ocserv-go panel -config /etc/ocserv-go/panel.json     # 默认 :19999
   （容器模式下没有单元，参数存进 `panel.json`，重启的是托管子进程）
 - **连接日志**：只有**连接成功**的会话才会记录（时间 / 用户 / 来源 IP / 归属地 / 运营商 ASN），
   支持搜索与 10 秒自动刷新
+- **在线用户**：当前在线会话列表（用户名 / 在线时长 / 用户 IP / IP 归属地 / VPN IP / RX·TX 流量 /
+  客户端类型），每 5 秒自动刷新
 - **日志**：`journalctl -u ocserv-go`；容器模式读子进程输出（同时也在 `docker logs` 里）
 - **面板设置**：改面板密码、查看路径
 
@@ -532,7 +535,8 @@ sudo ocserv-go panel -config /etc/ocserv-go/panel.json     # 默认 :19999
   "vpnPort": 443,
   "vpnNet": "10.66.66.0/24",
   "vpnMtu": 1400,
-  "vpnDns": ["1.1.1.1"]
+  "vpnDns": ["1.1.1.1"],
+  "onlineFile": "/etc/ocserv-go/online.json"
 }
 ```
 
@@ -596,6 +600,20 @@ tar czf cisco-assets.tar.gz +CSCOE+ +CSCOU+
 - 文件超过 5MB 自动轮转为 `connections.jsonl.1`。
 
 面板「连接日志」页读取该文件（`GET /api/connections?limit=&q=`，支持按 用户/IP/省市/运营商 搜索）。
+
+### 在线用户（当前会话）
+
+VPN 进程维护在线会话（用户名、对端 IP、VPN IP、开始时间、RX/TX 字节数、客户端类型、是否走 DTLS），
+每 **2 秒**把快照原子写到 `-online-file`（默认 `/etc/ocserv-go/online.json`，0600）；
+面板读这个文件（`GET /api/online`）并补 IP 归属地，所以**不需要 VPN 和面板在同一个进程**，
+systemd 本机部署与容器（同一个 `/etc/ocserv-go` 卷）都能用。
+
+- **在线时长** = 当前时间 − 建立时间
+- **RX / TX** 只统计**用户数据**字节（CSTP/DTLS 里的 IP 包），不含 DPD/控制帧；RX=客户端→服务端，TX=服务端→客户端
+- **客户端类型** 从 CONNECT 的 UA / `X-CSTP-Device-Platform` 推断（如 `AnyConnect 5.1.19.1915 (Android)`、
+  `openconnect 9.12`），末尾的 UDP/TCP 标记表示数据面是否已建立 DTLS
+- **IP 归属地** 走 ip.sb（私有/环回地址不查询），24 小时缓存；查询失败只显示「—」不影响页面
+- 快照超过 **15 秒**没更新（VPN 停了/崩了）会显示「快照已过期」，不把旧会话当在线
 
 ### 前端开发
 

@@ -70,18 +70,20 @@ var (
 	showVer     = flag.Bool("version", false, "显示版本后退出")
 	assetsDir   = flag.String("assets", "/etc/ocserv-go/assets", "用户上传的 Cisco 登录页资源目录（图片/CSS/logon.html）")
 	connLogPath = flag.String("conn-log", "/etc/ocserv-go/connections.jsonl", "连接日志（JSONL，只记成功连接；空=不记录）")
-	acmeAuto    = flag.Bool("acme-auto", true, "按 -acme-state 自动续期证书（面板签发时写入该文件）")
-	acmeState   = flag.String("acme-state", "/etc/ocserv-go/acme.json", "自动续期配置（域名/服务商/邮箱/凭据路径）")
-	icmpEcho    = flag.Bool("icmp-echo", true, "本地应答客户端的 ICMP ping（返回客户端到网关的延迟；false 则透传/丢弃）")
-	acmeOnce    = flag.Bool("acme-once", false, "申请/续期证书后退出（DNS-01，内置 lego）")
-	acmeDomain  = flag.String("acme-domain", "", "ACME 域名（-acme-once 时必填）")
-	acmeEmail   = flag.String("acme-email", "", "ACME 账号邮箱（可空）")
-	acmeDNS     = flag.String("acme-dns", "", "DNS 服务商: cloudflare / alidns / tencentcloud / dnspod")
-	acmeCache   = flag.String("acme-cache", "/etc/ocserv-go/acme", "ACME 账号与缓存目录")
-	acmeEnv     = flag.String("acme-env", "/etc/ocserv-go/acme.env", "凭据环境变量文件（KEY=VALUE）")
-	acmeStage   = flag.Bool("acme-staging", false, "用 Let's Encrypt staging 环境")
-	acmeKeyTyp  = flag.String("acme-key-type", "rsa2048", "证书密钥类型: rsa2048 / ec256")
-	verbose     = flag.Bool("v", false, "详细日志")
+	onlineFile  = flag.String("online-file", "/etc/ocserv-go/online.json", "在线用户快照文件（面板「在线用户」页读它；空=不写）")
+
+	acmeAuto   = flag.Bool("acme-auto", true, "按 -acme-state 自动续期证书（面板签发时写入该文件）")
+	acmeState  = flag.String("acme-state", "/etc/ocserv-go/acme.json", "自动续期配置（域名/服务商/邮箱/凭据路径）")
+	icmpEcho   = flag.Bool("icmp-echo", true, "本地应答客户端的 ICMP ping（返回客户端到网关的延迟；false 则透传/丢弃）")
+	acmeOnce   = flag.Bool("acme-once", false, "申请/续期证书后退出（DNS-01，内置 lego）")
+	acmeDomain = flag.String("acme-domain", "", "ACME 域名（-acme-once 时必填）")
+	acmeEmail  = flag.String("acme-email", "", "ACME 账号邮箱（可空）")
+	acmeDNS    = flag.String("acme-dns", "", "DNS 服务商: cloudflare / alidns / tencentcloud / dnspod")
+	acmeCache  = flag.String("acme-cache", "/etc/ocserv-go/acme", "ACME 账号与缓存目录")
+	acmeEnv    = flag.String("acme-env", "/etc/ocserv-go/acme.env", "凭据环境变量文件（KEY=VALUE）")
+	acmeStage  = flag.Bool("acme-staging", false, "用 Let's Encrypt staging 环境")
+	acmeKeyTyp = flag.String("acme-key-type", "rsa2048", "证书密钥类型: rsa2048 / ec256")
+	verbose    = flag.Bool("v", false, "详细日志")
 )
 
 type ctxKey struct{}
@@ -136,6 +138,10 @@ type server struct {
 	dtlsPort int
 	tunMu    sync.Mutex
 	tunnels  map[string]*tunnel // 客户端 IP → 隧道
+
+	onlineFile string
+	sessMu     sync.Mutex
+	sessions   map[string]*sessionInfo // VPN IP → 在线会话
 }
 
 // tunnel 是一条已建立的 CSTP 隧道（TCP 控制 + 可选 DTLS 数据面）。
@@ -166,6 +172,7 @@ type serverConfig struct {
 	AssetsDir         string
 	ICMPEcho          bool
 	Dial              usrnet.DialFunc
+	OnlineFile        string
 }
 
 func newServer(c serverConfig) (*server, error) {
@@ -193,6 +200,8 @@ func newServer(c serverConfig) (*server, error) {
 		connLog:    c.ConnLog,
 		assetsDir:  c.AssetsDir,
 		icmpEcho:   c.ICMPEcho,
+		onlineFile: c.OnlineFile,
+		sessions:   map[string]*sessionInfo{},
 		serverIP:   net.ParseIP(c.ServerIP),
 		domain:     c.Domain,
 		style:      c.Style,
@@ -293,6 +302,7 @@ func main() {
 		AssetsDir:         *assetsDir,
 		ICMPEcho:          *icmpEcho,
 		Dial:              buildDialer(*socksAddr),
+		OnlineFile:        *onlineFile,
 	})
 	if err != nil {
 		log.Fatalf("启动配置错误: %v", err)
@@ -332,6 +342,7 @@ func main() {
 	if *acmeAuto && !*httpOnly {
 		go runAutoRenew(context.Background(), *acmeState, store, log.Printf)
 	}
+	go s.runOnlineWriter(context.Background())
 
 	hs := &http.Server{
 		Addr:        *addr,
@@ -1151,7 +1162,16 @@ func (s *server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	defer log.Printf("隧道断开: 用户=%s 客户端 IP=%s", user, ip)
 
-	s.tunnel(r.Context(), conn, brw.Reader, user, ip, tun, dataMTU, lc)
+	label, platform, ua := clientInfo(r)
+	si := &sessionInfo{
+		User: user, PeerIP: peerIPOf(conn), VPNIP: ip.String(), Start: time.Now(),
+		Client: label, Platform: platform, UA: ua,
+	}
+	si.touch()
+	s.addSession(si)
+	defer s.delSession(si)
+
+	s.tunnel(r.Context(), conn, brw.Reader, user, ip, tun, dataMTU, lc, si)
 }
 
 func (s *server) dtlsEnabled() bool { return s.dtlsWant }
@@ -1231,7 +1251,7 @@ type frame struct {
 	viaDTLS bool // 是否强制走 DTLS（DPD 需在同一传输上回）
 }
 
-func (s *server) tunnel(ctx context.Context, conn net.Conn, br *bufio.Reader, user string, ip net.IP, tun *tunnel, dataMTU int, lc liveCfg) {
+func (s *server) tunnel(ctx context.Context, conn net.Conn, br *bufio.Reader, user string, ip net.IP, tun *tunnel, dataMTU int, lc liveCfg, si *sessionInfo) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -1276,6 +1296,12 @@ func (s *server) tunnel(ctx context.Context, conn net.Conn, br *bufio.Reader, us
 				return
 			}
 			lastTCP.Store(nowNs())
+			if si != nil {
+				si.touch()
+				if typ == cstp.TypeData {
+					si.rx.Add(int64(len(payload)))
+				}
+			}
 			select {
 			case in <- inFrame{typ, payload, false}:
 			case <-ctx.Done():
@@ -1311,6 +1337,10 @@ func (s *server) tunnel(ctx context.Context, conn net.Conn, br *bufio.Reader, us
 				dtlsMu.Unlock()
 				lastUDP.Store(nowNs())
 				dtlsWarned.Store(false)
+				if si != nil {
+					si.dtls.Store(true)
+					si.touch()
+				}
 				log.Printf("DTLS 数据面已建立: 用户=%s 客户端=%s", user, ip)
 
 				for {
@@ -1322,12 +1352,21 @@ func (s *server) tunnel(ctx context.Context, conn net.Conn, br *bufio.Reader, us
 						}
 						dtlsMu.Unlock()
 						_ = c.Close()
+						if si != nil {
+							si.dtls.Store(false)
+						}
 						log.Printf("DTLS 连接结束（回落到 TCP）: %v", rerr)
 						break // 等下一次 DTLS 握手
 					}
 					if n > 0 {
 						lastUDP.Store(nowNs())
 						dtlsWarned.Store(false)
+						if si != nil {
+							si.touch()
+							if t, _, perr := cstp.ParseDTLS(dbuf[:n]); perr == nil && t == cstp.TypeData {
+								si.rx.Add(int64(n - 1))
+							}
+						}
 					}
 					var typ cstp.Type
 					var payload []byte
@@ -1405,6 +1444,9 @@ func (s *server) tunnel(ctx context.Context, conn net.Conn, br *bufio.Reader, us
 	// 栈 → 客户端
 	go func() {
 		for b := range st.Outbound() {
+			if si != nil {
+				si.tx.Add(int64(len(b)))
+			}
 			select {
 			case writes <- frame{cstp.TypeData, b, false}:
 			case <-ctx.Done():

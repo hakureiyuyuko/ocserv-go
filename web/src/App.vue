@@ -9,6 +9,7 @@ import Logs from './views/Logs.vue'
 import PanelSettings from './views/PanelSettings.vue'
 import Assets from './views/Assets.vue'
 import Connections from './views/Connections.vue'
+import Online from './views/Online.vue'
 
 const user = ref('')
 const title = ref('ocserv-go 管理面板')
@@ -28,6 +29,7 @@ provide('toast', say)
 
 const nav = [
   { id: 'ov', label: '概览' },
+  { id: 'on', label: '在线用户' },
   { id: 'us', label: 'VPN 用户' },
   { id: 'ct', label: '证书' },
   { id: 'cf', label: '服务配置' },
@@ -113,6 +115,7 @@ onMounted(boot)
       </nav>
       <main>
         <Overview v-if="view === 'ov'" @go="view = $event" />
+        <Online v-else-if="view === 'on'" />
         <Users v-else-if="view === 'us'" />
         <Cert v-else-if="view === 'ct'" :version="version" />
         <Settings v-else-if="view === 'cf'" />

@@ -223,7 +223,7 @@ func TestVPNArgsMatchesUnit(t *testing.T) {
 	for _, want := range []string{
 		"-addr :443", "-users /etc/ocserv/ocpasswd", "-net 10.66.66.0/24",
 		"-ip 10.66.66.1", "-domain vpn.example.com", "-assets /etc/ocserv-go/assets",
-		"-conn-log /etc/ocserv-go/connections.jsonl",
+		"-conn-log /etc/ocserv-go/connections.jsonl", "-online-file /etc/ocserv-go/online.json",
 	} {
 		if !strings.Contains(args, want) {
 			t.Fatalf("VPNArgs 缺少 %q: %s", want, args)
@@ -432,5 +432,55 @@ func TestSelfSignedDomainsSAN(t *testing.T) {
 	}
 	if len(crt.DNSNames) != 2 || crt.DNSNames[0] != "a.test" || crt.DNSNames[1] != "b.test" {
 		t.Fatalf("SAN 不对: %v", crt.DNSNames)
+	}
+}
+
+func TestReadOnlineFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "online.json")
+
+	// 文件不存在 = 没有在线用户
+	doc, err := readOnlineFile(p)
+	if err != nil || len(doc.Sessions) != 0 {
+		t.Fatalf("缺文件应返回空列表: %+v %v", doc, err)
+	}
+
+	body := `{"updated":"2026-12-10T17:00:00+08:00","sessions":[
+		{"user":"alice","peerIp":"10.0.0.1","vpnIp":"10.66.66.2","start":"2026-12-10T16:59:00+08:00",
+		 "seconds":60,"rx":123,"tx":456,"client":"AnyConnect (Android)","dtls":true}]}`
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc, err = readOnlineFile(p)
+	if err != nil || len(doc.Sessions) != 1 {
+		t.Fatalf("解析失败: %+v %v", doc, err)
+	}
+	s0 := doc.Sessions[0]
+	if s0.User != "alice" || s0.RX != 123 || s0.TX != 456 || !s0.DTLS || s0.VPNIP != "10.66.66.2" {
+		t.Fatalf("字段不对: %+v", s0)
+	}
+}
+
+func TestOnlineGeoPrivateIP(t *testing.T) {
+	// 私有地址不查询、不报错（避免面板把内网 IP 送去 ip.sb）
+	info, err := onlineGeoClient.Lookup(context.Background(), "192.168.1.10")
+	if err != nil || info.Country != "" {
+		t.Fatalf("私有 IP 不应返回归属地: %+v %v", info, err)
+	}
+}
+
+func TestIsStaleOnline(t *testing.T) {
+	now := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+	if isStaleOnline(now.Add(-5*time.Second).Format(time.RFC3339), now, 15*time.Second) {
+		t.Fatal("5 秒前的快照不应算过期")
+	}
+	if !isStaleOnline(now.Add(-30*time.Second).Format(time.RFC3339), now, 15*time.Second) {
+		t.Fatal("30 秒前的快照应算过期")
+	}
+	if isStaleOnline("", now, 15*time.Second) {
+		t.Fatal("没有 updated 字段不应直接判过期")
+	}
+	if !isStaleOnline("not-a-time", now, 15*time.Second) {
+		t.Fatal("时间格式错误应判过期")
 	}
 }

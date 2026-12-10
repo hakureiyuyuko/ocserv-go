@@ -72,6 +72,7 @@ func (p *Panel) Handler() http.Handler {
 	mux.HandleFunc("POST /api/service", p.withAuth(p.handleService))
 	mux.HandleFunc("GET /api/logs", p.withAuth(p.handleLogs))
 	mux.HandleFunc("GET /api/connections", p.withAuth(p.handleConnections))
+	mux.HandleFunc("GET /api/online", p.withAuth(p.handleOnline))
 	mux.HandleFunc("GET /api/assets", p.withAuth(p.handleAssetsGet))
 	mux.HandleFunc("POST /api/assets", p.withAuth(p.handleAssetsUpload))
 	mux.HandleFunc("DELETE /api/assets", p.withAuth(p.handleAssetsClear))

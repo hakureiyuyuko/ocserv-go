@@ -39,6 +39,7 @@ type Config struct {
 	AcmeEnv       string                `json:"acmeEnv"`
 	AcmeState     string                `json:"acmeState"`
 	ConnLog       string                `json:"connLog"`
+	OnlineFile    string                `json:"onlineFile"` // 在线用户快照（VPN 进程写、面板读）
 	CertFile      string                `json:"certFile"`
 	KeyFile       string                `json:"keyFile"`
 	Domain        string                `json:"domain"`
@@ -65,6 +66,7 @@ func DefaultConfig() *Config {
 		AcmeEnv:    "/etc/ocserv-go/acme.env",
 		AcmeState:  "/etc/ocserv-go/acme.json",
 		ConnLog:    "/etc/ocserv-go/connections.jsonl",
+		OnlineFile: "/etc/ocserv-go/online.json",
 		VPNPort:    443,
 		VPNNet:     "10.66.66.0/24",
 		VPNMTU:     1400,
@@ -209,6 +211,9 @@ func (c *Config) normalize() {
 	}
 	if c.ConnLog == "" {
 		c.ConnLog = d.ConnLog
+	}
+	if c.OnlineFile == "" {
+		c.OnlineFile = d.OnlineFile
 	}
 	if c.VPNPort == 0 {
 		c.VPNPort = d.VPNPort

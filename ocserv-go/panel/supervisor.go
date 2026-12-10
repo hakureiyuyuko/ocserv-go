@@ -84,6 +84,9 @@ func VPNArgs(c *Config) []string {
 	if c.ConnLog != "" {
 		args = append(args, "-conn-log", c.ConnLog)
 	}
+	if c.OnlineFile != "" {
+		args = append(args, "-online-file", c.OnlineFile)
+	}
 	if c.AcmeState != "" {
 		args = append(args, "-acme-state", c.AcmeState)
 	}
