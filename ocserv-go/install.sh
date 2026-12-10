@@ -26,7 +26,7 @@
 # ============================================================================
 set -eu
 
-VERSION="1.1.5"
+VERSION="1.1.6"
 SRC=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 DOMAIN="vpn.example.com"
@@ -143,7 +143,10 @@ case "$MACH" in
     fi ;;
   armv6l|armv6*|armv5*)
     ARCH=armel ;;
-  *) die "不支持的架构: $MACH（包提供 amd64 / amd64-v2 / amd64-v3 / arm64 / armhf / armel）" ;;
+  mips|mipsle|mips32*)
+    # OpenWrt ramips（MT762x）是 mipsel_24kc：uname 显示 mips，实际小端
+    ARCH=mipsel ;;
+  *) die "不支持的架构: $MACH（包提供 amd64 / amd64-v2 / amd64-v3 / arm64 / armhf / armel / mipsel）" ;;
 esac
 
 BIN_SRC="$SRC/bin/ocserv-go"

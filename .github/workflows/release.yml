@@ -54,15 +54,15 @@ jobs:
       - name: 单元测试
         run: cd ocserv-go && go test ./...
 
-      - name: 构建 ocserv-go 发行包（amd64 / v2 / v3 / arm64 / armhf / armel）
+      - name: 构建 ocserv-go 发行包（amd64 / v2 / v3 / arm64 / armhf / armel / mipsel）
         run: |
           set -euo pipefail
           V='${{ steps.ver.outputs.version }}'
           mkdir -p dist/pkg
           # amd64-v2/v3 是 x86-64 微架构等级（GOAMD64）；armhf/armel 是 Debian 的
           # 硬浮点/软浮点 32 位 ARM（GOARM=7 / 5）
-          for ARCH in amd64 amd64-v2 amd64-v3 arm64 armhf armel; do
-            GOARCH=amd64; GOAMD64=v1; GOARM=
+          for ARCH in amd64 amd64-v2 amd64-v3 arm64 armhf armel mipsel; do
+            GOARCH=amd64; GOAMD64=v1; GOARM=; GOMIPS=
             case "$ARCH" in
               amd64)    GOARCH=amd64; GOAMD64=v1 ;;
               amd64-v2) GOARCH=amd64; GOAMD64=v2 ;;
@@ -70,10 +70,11 @@ jobs:
               arm64)    GOARCH=arm64 ;;
               armhf)    GOARCH=arm;   GOARM=7 ;;
               armel)    GOARCH=arm;   GOARM=5 ;;
+              mipsel)   GOARCH=mipsle; GOMIPS=softfloat ;; # ramips / MT762x（mipsel_24kc 软浮点）
             esac
             D="$GITHUB_WORKSPACE/dist/pkg/ocserv-go-${V}-linux-${ARCH}"
             mkdir -p "$D/bin"
-            ( cd ocserv-go && GOOS=linux GOARCH="$GOARCH" GOAMD64="$GOAMD64" GOARM="$GOARM" CGO_ENABLED=0 \
+            ( cd ocserv-go && GOOS=linux GOARCH="$GOARCH" GOAMD64="$GOAMD64" GOARM="$GOARM" GOMIPS="$GOMIPS" CGO_ENABLED=0 \
                 go build -trimpath -ldflags "-s -w" -o "$D/bin/ocserv-go" . )
             [ -s "$D/bin/ocserv-go" ] || { echo "构建产物缺失: $D/bin/ocserv-go"; exit 1; }
             file "$D/bin/ocserv-go"
@@ -82,6 +83,14 @@ jobs:
               armhf|armel)
                 file "$D/bin/ocserv-go" | grep -q 'ELF 32-bit' || { echo "$ARCH 包不是 32 位 ELF"; exit 1; }
                 go version -m "$D/bin/ocserv-go" | grep -q "GOARM=$GOARM" || { echo "$ARCH 包的 GOARM 不是 $GOARM"; exit 1; }
+                ;;
+            esac
+            # ramips（MIPS32 小端、软浮点）包检查
+            case "$ARCH" in
+              mipsel)
+                file "$D/bin/ocserv-go" | grep -q 'MIPS' || { echo "mipsel 包不是 MIPS ELF"; exit 1; }
+                file "$D/bin/ocserv-go" | grep -q 'ELF 32-bit' || { echo "mipsel 包不是 32 位 ELF"; exit 1; }
+                go version -m "$D/bin/ocserv-go" | grep -q "GOMIPS=softfloat" || { echo "mipsel 包的 GOMIPS 不是 softfloat"; exit 1; }
                 ;;
             esac
             # x86-64 微架构等级要真的带上
