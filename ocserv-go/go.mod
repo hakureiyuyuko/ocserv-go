@@ -1,13 +1,13 @@
 module github.com/hakureiyuyuko/ocserv-go
 
-go 1.26.3
+go 1.27.5
 
 require (
 	github.com/GehirnInc/crypt v0.0.0-20230320061759-8cc1b52080c5
 	github.com/go-acme/lego/v4 v4.35.2
 	github.com/pion/dtls/v3 v3.1.15
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.62.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	gvisor.dev/gvisor v0.0.0-20260915211658-a6f909f08a72
 )
 

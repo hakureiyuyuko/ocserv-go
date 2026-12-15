@@ -4,7 +4,7 @@
 数据面换成 **gVisor 用户态 TCP/IP 栈** —— 所以**不需要 `/dev/net/tun`、不需要 `NET_ADMIN`、
 不需要 `iptables` / `ip_forward`**，无特权 LXC / Docker / PaaS 里都能跑。
 
-> 当前版本 **1.1.6**。这是一个**完整的独立实现**：Go 服务端 + 内置管理面板 + 安装脚本 +
+> 当前版本 **1.1.7**。这是一个**完整的独立实现**：Go 服务端 + 内置管理面板 + 安装脚本 +
 > Docker 镜像，运行时不依赖 C 版 ocserv，也不需要 Node.js。
 
 ## 仓库结构
@@ -69,18 +69,18 @@ ocserv-go
 从 [Releases](https://github.com/hakureiyuyuko/ocserv-go/releases) 下载对应架构：
 
 ```
-ocserv-go-1.1.6-linux-amd64.tar.gz      # x86_64 基线（任何 x86-64）
-ocserv-go-1.1.6-linux-amd64-v2.tar.gz   # x86-64-v2（SSE4.2/POPCNT，Nehalem 之后）
-ocserv-go-1.1.6-linux-amd64-v3.tar.gz   # x86-64-v3（AVX2/BMI2，Haswell 之后）
-ocserv-go-1.1.6-linux-arm64.tar.gz      # aarch64
-ocserv-go-1.1.6-linux-armhf.tar.gz      # ARM32 硬浮点（Debian armhf，ARMv7 + VFPv3）
-ocserv-go-1.1.6-linux-armel.tar.gz      # ARM32 软浮点（Debian armel，ARMv5+、armv6l）
-ocserv-go-1.1.6-linux-mipsel.tar.gz     # MIPS32 小端（ramips / MT7620/7621/7628，mipsel_24kc 软浮点）
+ocserv-go-1.1.7-linux-amd64.tar.gz      # x86_64 基线（任何 x86-64）
+ocserv-go-1.1.7-linux-amd64-v2.tar.gz   # x86-64-v2（SSE4.2/POPCNT，Nehalem 之后）
+ocserv-go-1.1.7-linux-amd64-v3.tar.gz   # x86-64-v3（AVX2/BMI2，Haswell 之后）
+ocserv-go-1.1.7-linux-arm64.tar.gz      # aarch64
+ocserv-go-1.1.7-linux-armhf.tar.gz      # ARM32 硬浮点（Debian armhf，ARMv7 + VFPv3）
+ocserv-go-1.1.7-linux-armel.tar.gz      # ARM32 软浮点（Debian armel，ARMv5+、armv6l）
+ocserv-go-1.1.7-linux-mipsel.tar.gz     # MIPS32 小端（ramips / MT7620/7621/7628，mipsel_24kc 软浮点）
 ```
 
 ```bash
-tar xzf ocserv-go-1.1.6-linux-amd64.tar.gz
-cd ocserv-go-1.1.6-linux-amd64
+tar xzf ocserv-go-1.1.7-linux-amd64.tar.gz
+cd ocserv-go-1.1.7-linux-amd64
 sudo ./install.sh --domain vpn.example.com --user alice
 ```
 
